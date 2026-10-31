@@ -30,12 +30,13 @@ const POS = () => {
 
             const data = await getItems()
 
-            const normalized = data.map((item) => ({
-                id: item.id,
-                name: item.name,
-                price: Number(item.price),
-                stock: item.stock
-            }))
+           const normalized = data.map((item) => ({
+    id: item.id,
+    name: item.name,
+    category: item.category,
+    price: Number(item.price),
+    stock: item.stock
+}))
 
             setProducts(normalized)
 
