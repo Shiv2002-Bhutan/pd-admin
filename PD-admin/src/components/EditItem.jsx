@@ -1,7 +1,13 @@
+
 import React, { useState, useEffect } from 'react'
 import { X, Upload } from 'lucide-react'
 
-import { updateItem, getCategories, uploadImage } from '../services/api'
+import {
+    updateItem,
+    deleteItem,
+    getCategories,
+    uploadImage
+} from '../services/api'
 
 const API_URL = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '')
 
@@ -11,8 +17,8 @@ const inputClass =
 const labelClass = 'block text-sm text-gray-700 mb-2'
 
 /*
- * Accepts both prop names so it works with the parent either way:
- *   <EditItem onItemUpdated={...} />   (used in Items.jsx)
+ * Accepts both prop names:
+ *   <EditItem onItemUpdated={...} />
  *   <EditItem onUpdate={...} />
  */
 const EditItem = ({ item, onClose, onItemUpdated, onUpdate }) => {
@@ -29,17 +35,21 @@ const EditItem = ({ item, onClose, onItemUpdated, onUpdate }) => {
         lowStockThreshold: item.low_stock_threshold ?? ''
     })
 
-    // Relative path saved to database (e.g. /uploads/123.png)
+    // Image
     const [imageUrl, setImageUrl] = useState(item.image_url || '')
     const [uploadingImage, setUploadingImage] = useState(false)
     const [imageError, setImageError] = useState('')
 
+    // Form state
     const [error, setError] = useState('')
     const [submitting, setSubmitting] = useState(false)
 
-    // Full URL for preview
-    const previewSrc = imageUrl ? `${API_URL}${imageUrl}` : ''
+    // Delete state
+    const [confirmingDelete, setConfirmingDelete] = useState(false)
+    const [deleting, setDeleting] = useState(false)
 
+    // Full URL for image preview
+    const previewSrc = imageUrl ? `${API_URL}${imageUrl}` : ''
 
     useEffect(() => {
 
@@ -71,7 +81,6 @@ const EditItem = ({ item, onClose, onItemUpdated, onUpdate }) => {
 
     }, [])
 
-
     const handleChange = (e) => {
 
         const { name, value } = e.target
@@ -82,10 +91,7 @@ const EditItem = ({ item, onClose, onItemUpdated, onUpdate }) => {
         }))
     }
 
-
-    // Upload the new image to the server right away, like AddItem does.
-    // (Before, only a local blob: preview was set and that temporary
-    // URL was then sent to the database as the image.)
+    // Upload image
     const handleImage = async (e) => {
 
         const file = e.target.files?.[0]
@@ -116,13 +122,12 @@ const EditItem = ({ item, onClose, onItemUpdated, onUpdate }) => {
         }
     }
 
-
+    // Save item changes
     const handleSubmit = async (e) => {
 
         e.preventDefault()
 
-        // Prevent double submits
-        if (submitting) return
+        if (submitting || deleting) return
 
         setError('')
 
@@ -137,9 +142,6 @@ const EditItem = ({ item, onClose, onItemUpdated, onUpdate }) => {
 
         setSubmitting(true)
 
-        // Only the save itself is inside try/catch, so a problem in the
-        // parent callback can never show "Failed to update item" for an
-        // item that was actually saved.
         try {
 
             await updateItem(item.id, {
@@ -148,7 +150,7 @@ const EditItem = ({ item, onClose, onItemUpdated, onUpdate }) => {
                 subCategory: form.subCategory.trim(),
                 brand: form.brand.trim(),
                 price: Number(form.price),
-                stock: item.stock,  // stock is managed separately, keep as-is
+                stock: item.stock,
                 lowStockThreshold: Number(form.lowStockThreshold || 0),
                 imageUrl
             })
@@ -163,21 +165,55 @@ const EditItem = ({ item, onClose, onItemUpdated, onUpdate }) => {
             return
         }
 
-        // Item is saved. Notify the parent (refresh list + close modal).
+        setSubmitting(false)
+
+        // Notify parent to refresh list and close modal
         const notifyParent = onItemUpdated || onUpdate
 
         if (typeof notifyParent === 'function') {
             notifyParent()
         } else {
-            console.warn(
-                'EditItem: no onItemUpdated/onUpdate prop passed. Closing modal only.'
-            )
             onClose?.()
         }
     }
 
+    // Delete item
+    const handleDelete = async () => {
+
+        if (deleting || submitting) return
+
+        setError('')
+        setDeleting(true)
+
+        try {
+
+            await deleteItem(item.id)
+
+        } catch (err) {
+
+            console.error(err)
+
+            setError(err.message || 'Failed to delete item.')
+            setDeleting(false)
+
+            // Keep confirmation visible so the user can retry or cancel
+            return
+        }
+
+        // Deletion succeeded
+        setDeleting(false)
+
+        const notifyParent = onItemUpdated || onUpdate
+
+        if (typeof notifyParent === 'function') {
+            notifyParent()
+        } else {
+            onClose?.()
+        }
+    }
 
     return (
+
         <div className='fixed inset-0 z-[100] bg-black/30 flex items-center justify-center p-4'>
 
             <div className='bg-white w-full max-w-xl max-h-[90vh] overflow-y-auto border border-gray-200'>
@@ -206,13 +242,13 @@ const EditItem = ({ item, onClose, onItemUpdated, onUpdate }) => {
                     <button
                         type='button'
                         onClick={onClose}
-                        className='text-gray-500 hover:text-black transition'
+                        disabled={deleting}
+                        className='text-gray-500 hover:text-black transition disabled:opacity-50'
                     >
                         <X size={19} strokeWidth={1.5} />
                     </button>
 
                 </div>
-
 
                 {/* Form */}
                 <form
@@ -264,7 +300,7 @@ const EditItem = ({ item, onClose, onItemUpdated, onUpdate }) => {
                                 accept='image/*'
                                 onChange={handleImage}
                                 className='hidden'
-                                disabled={uploadingImage}
+                                disabled={uploadingImage || deleting}
                             />
 
                         </label>
@@ -276,7 +312,6 @@ const EditItem = ({ item, onClose, onItemUpdated, onUpdate }) => {
                         )}
 
                     </div>
-
 
                     {/* Product Name */}
                     <div className='mb-5'>
@@ -291,10 +326,10 @@ const EditItem = ({ item, onClose, onItemUpdated, onUpdate }) => {
                             value={form.name}
                             onChange={handleChange}
                             className={inputClass}
+                            disabled={deleting}
                         />
 
                     </div>
-
 
                     {/* Category + Subcategory */}
                     <div className='grid grid-cols-1 sm:grid-cols-2 gap-4 mb-5'>
@@ -310,6 +345,7 @@ const EditItem = ({ item, onClose, onItemUpdated, onUpdate }) => {
                                 value={form.categoryId}
                                 onChange={handleChange}
                                 className={`${inputClass} bg-white`}
+                                disabled={deleting}
                             >
 
                                 <option value=''>
@@ -350,12 +386,12 @@ const EditItem = ({ item, onClose, onItemUpdated, onUpdate }) => {
                                 onChange={handleChange}
                                 placeholder='e.g. Sofa'
                                 className={inputClass}
+                                disabled={deleting}
                             />
 
                         </div>
 
                     </div>
-
 
                     {/* Brand */}
                     <div className='mb-5'>
@@ -370,10 +406,10 @@ const EditItem = ({ item, onClose, onItemUpdated, onUpdate }) => {
                             value={form.brand}
                             onChange={handleChange}
                             className={inputClass}
+                            disabled={deleting}
                         />
 
                     </div>
-
 
                     {/* Price + Stock Threshold */}
                     <div className='grid grid-cols-1 sm:grid-cols-2 gap-4 mb-6'>
@@ -391,6 +427,7 @@ const EditItem = ({ item, onClose, onItemUpdated, onUpdate }) => {
                                 value={form.price}
                                 onChange={handleChange}
                                 className={inputClass}
+                                disabled={deleting}
                             />
 
                         </div>
@@ -408,12 +445,12 @@ const EditItem = ({ item, onClose, onItemUpdated, onUpdate }) => {
                                 value={form.lowStockThreshold}
                                 onChange={handleChange}
                                 className={inputClass}
+                                disabled={deleting}
                             />
 
                         </div>
 
                     </div>
-
 
                     {/* Current Stock */}
                     <div className='border-t border-gray-100 pt-4 mb-6'>
@@ -432,32 +469,92 @@ const EditItem = ({ item, onClose, onItemUpdated, onUpdate }) => {
 
                     </div>
 
-
+                    {/* Error Message */}
                     {error && (
-                        <p className='text-xs text-black mb-4'>
+                        <p className='text-xs text-red-600 mb-4'>
                             {error}
                         </p>
                     )}
 
+                    {/* Delete Confirmation */}
+                    {confirmingDelete && (
+
+                        <div className='border border-red-200 bg-red-50 p-4 mb-5'>
+
+                            <p className='text-sm font-medium text-gray-900'>
+                                Confirm Delete
+                            </p>
+
+                            <p className='text-xs text-gray-600 mt-1'>
+                                Are you sure you want to delete "{item.name}"?
+                                This action cannot be undone.
+                            </p>
+
+                            <div className='flex gap-3 mt-4'>
+
+                                <button
+                                    type='button'
+                                    onClick={handleDelete}
+                                    disabled={deleting || submitting || uploadingImage}
+                                    className='bg-red-600 text-white px-4 py-2 text-sm hover:bg-red-700 transition disabled:opacity-50'
+                                >
+                                    {deleting ? 'Deleting...' : 'Confirm Delete'}
+                                </button>
+
+                                <button
+                                    type='button'
+                                    onClick={() => {
+                                        setConfirmingDelete(false)
+                                        setError('')
+                                    }}
+                                    disabled={deleting}
+                                    className='border border-gray-300 text-gray-700 px-4 py-2 text-sm hover:border-black transition disabled:opacity-50'
+                                >
+                                    Cancel
+                                </button>
+
+                            </div>
+
+                        </div>
+
+                    )}
 
                     {/* Actions */}
-                    <div className='flex flex-col-reverse sm:flex-row justify-end gap-3 border-t border-gray-100 pt-5'>
+                    <div className='flex flex-col-reverse sm:flex-row justify-between gap-3 border-t border-gray-100 pt-5'>
 
+                        {/* Delete Button */}
                         <button
                             type='button'
-                            onClick={onClose}
-                            className='border border-gray-300 text-gray-600 px-5 py-2.5 text-sm hover:border-black hover:text-black transition'
+                            onClick={() => {
+                                setConfirmingDelete(true)
+                                setError('')
+                            }}
+                            disabled={deleting || submitting || uploadingImage || confirmingDelete}
+                            className='border border-red-300 text-red-600 px-5 py-2.5 text-sm hover:bg-red-50 transition disabled:opacity-50'
                         >
-                            Cancel
+                            Delete Item
                         </button>
 
-                        <button
-                            type='submit'
-                            disabled={submitting || uploadingImage}
-                            className='bg-black text-white px-5 py-2.5 text-sm hover:bg-gray-800 transition disabled:opacity-50'
-                        >
-                            {submitting ? 'Saving...' : 'Save Changes'}
-                        </button>
+                        <div className='flex flex-col-reverse sm:flex-row justify-end gap-3'>
+
+                            <button
+                                type='button'
+                                onClick={onClose}
+                                disabled={deleting}
+                                className='border border-gray-300 text-gray-600 px-5 py-2.5 text-sm hover:border-black hover:text-black transition disabled:opacity-50'
+                            >
+                                Cancel
+                            </button>
+
+                            <button
+                                type='submit'
+                                disabled={submitting || uploadingImage || deleting}
+                                className='bg-black text-white px-5 py-2.5 text-sm hover:bg-gray-800 transition disabled:opacity-50'
+                            >
+                                {submitting ? 'Saving...' : 'Save Changes'}
+                            </button>
+
+                        </div>
 
                     </div>
 

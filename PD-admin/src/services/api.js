@@ -112,6 +112,11 @@ export const updateItem = (id, item) =>
 export const addStock = (id, quantity) =>
     request(`/api/items/${encodeURIComponent(id)}/stock`, jsonBody('POST', { quantity }))
 
+//item detetion
+export const deleteItem = (id) =>
+    request(`/api/items/${encodeURIComponent(id)}`, {
+        method: 'DELETE'
+    })
 // ============================================================
 // SALES
 // ============================================================
